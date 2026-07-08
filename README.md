@@ -176,3 +176,30 @@ If you have a messy, legacy codebase and don't want to rewrite your code, this t
    ./telemetry-tool.exe analyze
    ```
    This will show you exactly what is running slow or breaking without you having to touch a single line of your actual legacy code.
+
+---
+
+### Alternative: The Ultimate Lazy Way (Zero Code Reverse Proxy)
+
+If your project is a massive mess of files and you don't even know where the main server file is, or if you are using some other language like Java, Go, Ruby, Rust, or PHP, you don't need to add any middleware code at all!
+
+You can run our **Reverse Proxy Sidecar** that stands in front of your server and sniffs the traffic automatically.
+
+1. **Start the logging daemon** on port 9090:
+   ```bash
+   ./telemetry-tool.exe start-daemon
+   ```
+
+2. **Run your legacy app** normally on its standard port (for example, port `3000`).
+
+3. **Start the sidecar proxy** on port `8080` pointing to your legacy app:
+   ```bash
+   ./telemetry-tool.exe proxy --port 8080 --target http://127.0.0.1:3000 --service my-legacy-service
+   ```
+
+4. **Send your test traffic to port 8080** instead of port 3000 (just click around your app at `http://localhost:8080` or run your test suites pointing there). The proxy will pass all traffic straight to your app, but will record the timings and send them to the daemon.
+
+5. **Check the results:**
+   ```bash
+   ./telemetry-tool.exe analyze
+   ```

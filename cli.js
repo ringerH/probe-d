@@ -4,6 +4,7 @@ const { Command } = require('commander');
 const express = require('express');
 const chalk = require('chalk');
 const Table = require('cli-table3');
+const http = require('http');
 const { insertLog, getAllLogs, DB_PATH } = require('./lib/database');
 
 const program = new Command();
@@ -227,6 +228,137 @@ function analyzeErrors(logs) {
   console.log(chalk.bold.underline(`Route Error Analysis`));
   console.log(table.toString());
   console.log(chalk.red(`\n🚨 Fragility Alert: Check the most frequent errors listed above.\n`));
+}
+
+// proxy command
+program
+  .command('proxy')
+  .description('Start a zero-code instrumentation reverse proxy sidecar')
+  .option('-p, --port <port>', 'Port the proxy will listen on', '8080')
+  .requiredOption('-t, --target <url>', 'Target server URL (e.g. http://127.0.0.1:3000)')
+  .option('-d, --daemon <url>', 'Ingest daemon URL', 'http://127.0.0.1:9090/ingest')
+  .option('-s, --service <name>', 'Service name to report', 'proxy-service')
+  .action((options) => {
+    createProxyServer({
+      port: parseInt(options.port, 10),
+      targetUrl: options.target,
+      daemonUrl: options.daemon,
+      serviceName: options.service
+    });
+  });
+
+function createProxyServer({ port, targetUrl, daemonUrl, serviceName }) {
+  const target = new URL(targetUrl);
+  
+  const server = http.createServer((req, res) => {
+    const startTime = Date.now();
+    const traceId = req.headers['x-trace-id'] || require('crypto').randomUUID();
+    
+    // Set trace ID on proxy response headers
+    res.setHeader('x-trace-id', traceId);
+    
+    // Prepare options for the target request
+    const options = {
+      hostname: target.hostname,
+      port: target.port || (target.protocol === 'https:' ? 443 : 80),
+      path: req.url,
+      method: req.method,
+      headers: {
+        ...req.headers,
+        'x-trace-id': traceId // Forward trace ID to target
+      }
+    };
+    
+    // Create connection to target server
+    const proxyReq = http.request(options, (proxyRes) => {
+      // Set headers from target response to proxy response
+      res.writeHead(proxyRes.statusCode, proxyRes.headers);
+      
+      // Pipe data from target response to client response
+      proxyRes.pipe(res);
+      
+      // Listen for request finish to calculate latency and log
+      res.on('finish', () => {
+        const latencyMs = Date.now() - startTime;
+        
+        // In proxy mode, req.url contains query params, let's extract the path
+        const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+        const endpoint = `${req.method} ${parsedUrl.pathname}`;
+        
+        const payload = {
+          trace_id: traceId,
+          service_name: serviceName,
+          endpoint: endpoint,
+          status_code: proxyRes.statusCode,
+          latency_ms: parseFloat(latencyMs),
+          timestamp: new Date().toISOString(),
+          error_payload: proxyRes.statusCode >= 400 ? (proxyRes.statusMessage || `HTTP Error ${proxyRes.statusCode}`) : null
+        };
+        
+        // Post log to daemon
+        sendTelemetry(daemonUrl, payload);
+      });
+    });
+    
+    proxyReq.on('error', (err) => {
+      console.error(chalk.red(`[Proxy Error] Failed to connect to target: ${err.message}`));
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Bad Gateway', details: `Failed to connect to target server at ${targetUrl}` }));
+      
+      // Log connection failure
+      const latencyMs = Date.now() - startTime;
+      const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const endpoint = `${req.method} ${parsedUrl.pathname}`;
+      
+      const payload = {
+        trace_id: traceId,
+        service_name: serviceName,
+        endpoint: endpoint,
+        status_code: 502,
+        latency_ms: parseFloat(latencyMs),
+        timestamp: new Date().toISOString(),
+        error_payload: err.message
+      };
+      
+      sendTelemetry(daemonUrl, payload);
+    });
+    
+    // Pipe incoming request body to target request
+    req.pipe(proxyReq);
+  });
+  
+  server.listen(port, '0.0.0.0', () => {
+    console.log(chalk.green(`\n📡 Telemetry Reverse Proxy started successfully!`));
+    console.log(chalk.cyan(`   Listening on: `) + chalk.underline(`http://localhost:${port}`));
+    console.log(chalk.cyan(`   Proxying to:  `) + chalk.underline(targetUrl));
+    console.log(chalk.cyan(`   Ingest Daemon:`) + chalk.underline(daemonUrl));
+    console.log(chalk.cyan(`   Service Name: `) + chalk.bold(serviceName));
+    console.log(chalk.grey(`   Press Ctrl+C to terminate the proxy.\n`));
+  });
+}
+
+function sendTelemetry(daemonUrl, payload) {
+  // Use http.request to fire and forget so we don't need fetch or external dependency
+  const url = new URL(daemonUrl);
+  const data = JSON.stringify(payload);
+  
+  const options = {
+    hostname: url.hostname,
+    port: url.port,
+    path: url.pathname,
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(data)
+    }
+  };
+  
+  const req = http.request(options);
+  req.on('error', () => {
+    // Fail silently
+  });
+  req.write(data);
+  req.end();
 }
 
 program.parse(process.argv);

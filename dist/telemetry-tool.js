@@ -20845,10 +20845,10 @@ var require_layer = __commonJS({
 var require_methods = __commonJS({
   "node_modules/methods/index.js"(exports2, module2) {
     "use strict";
-    var http = require("http");
+    var http2 = require("http");
     module2.exports = getCurrentNodeMethods() || getBasicNodeMethods();
     function getCurrentNodeMethods() {
-      return http.METHODS && http.METHODS.map(function lowerCaseMethod(method) {
+      return http2.METHODS && http2.METHODS.map(function lowerCaseMethod(method) {
         return method.toLowerCase();
       });
     }
@@ -23638,7 +23638,7 @@ var require_application = __commonJS({
     var query = require_query();
     var debug = require_src()("express:application");
     var View = require_view();
-    var http = require("http");
+    var http2 = require("http");
     var compileETag = require_utils2().compileETag;
     var compileQueryParser = require_utils2().compileQueryParser;
     var compileTrust = require_utils2().compileTrust;
@@ -23887,7 +23887,7 @@ var require_application = __commonJS({
       tryRender(view, renderOptions, done);
     };
     app.listen = function listen() {
-      var server = http.createServer(this);
+      var server = http2.createServer(this);
       return server.listen.apply(server, arguments);
     };
     function logerror(err) {
@@ -24489,12 +24489,12 @@ var require_request = __commonJS({
     var deprecate = require_depd()("express");
     var isIP = require("net").isIP;
     var typeis = require_type_is();
-    var http = require("http");
+    var http2 = require("http");
     var fresh = require_fresh();
     var parseRange = require_range_parser();
     var parse = require_parseurl();
     var proxyaddr = require_proxy_addr();
-    var req = Object.create(http.IncomingMessage.prototype);
+    var req = Object.create(http2.IncomingMessage.prototype);
     module2.exports = req;
     req.get = req.header = function header(name) {
       if (!name) {
@@ -24915,7 +24915,7 @@ var require_response = __commonJS({
     var deprecate = require_depd()("express");
     var encodeUrl = require_encodeurl();
     var escapeHtml = require_escape_html();
-    var http = require("http");
+    var http2 = require("http");
     var isAbsolute = require_utils2().isAbsolute;
     var onFinished = require_on_finished();
     var path = require("path");
@@ -24931,7 +24931,7 @@ var require_response = __commonJS({
     var mime = send.mime;
     var resolve = path.resolve;
     var vary = require_vary();
-    var res = Object.create(http.ServerResponse.prototype);
+    var res = Object.create(http2.ServerResponse.prototype);
     module2.exports = res;
     var charsetRegExp = /;\s*charset\s*=/;
     res.status = function status(code) {
@@ -29045,6 +29045,7 @@ var { Command } = require_commander();
 var express = require_express2();
 var chalk = require_source();
 var Table = require_cli_table3();
+var http = require("http");
 var { insertLog, getAllLogs, DB_PATH } = require_database();
 var program = new Command();
 program.name("telemetry-tool").description("Telemetry receiver daemon and degradation analysis CLI").version("1.0.0");
@@ -29228,6 +29229,100 @@ function analyzeErrors(logs) {
   console.log(chalk.red(`
 \u{1F6A8} Fragility Alert: Check the most frequent errors listed above.
 `));
+}
+program.command("proxy").description("Start a zero-code instrumentation reverse proxy sidecar").option("-p, --port <port>", "Port the proxy will listen on", "8080").requiredOption("-t, --target <url>", "Target server URL (e.g. http://127.0.0.1:3000)").option("-d, --daemon <url>", "Ingest daemon URL", "http://127.0.0.1:9090/ingest").option("-s, --service <name>", "Service name to report", "proxy-service").action((options) => {
+  createProxyServer({
+    port: parseInt(options.port, 10),
+    targetUrl: options.target,
+    daemonUrl: options.daemon,
+    serviceName: options.service
+  });
+});
+function createProxyServer({ port, targetUrl, daemonUrl, serviceName }) {
+  const target = new URL(targetUrl);
+  const server = http.createServer((req, res) => {
+    const startTime = Date.now();
+    const traceId = req.headers["x-trace-id"] || require("crypto").randomUUID();
+    res.setHeader("x-trace-id", traceId);
+    const options = {
+      hostname: target.hostname,
+      port: target.port || (target.protocol === "https:" ? 443 : 80),
+      path: req.url,
+      method: req.method,
+      headers: {
+        ...req.headers,
+        "x-trace-id": traceId
+        // Forward trace ID to target
+      }
+    };
+    const proxyReq = http.request(options, (proxyRes) => {
+      res.writeHead(proxyRes.statusCode, proxyRes.headers);
+      proxyRes.pipe(res);
+      res.on("finish", () => {
+        const latencyMs = Date.now() - startTime;
+        const parsedUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+        const endpoint = `${req.method} ${parsedUrl.pathname}`;
+        const payload = {
+          trace_id: traceId,
+          service_name: serviceName,
+          endpoint,
+          status_code: proxyRes.statusCode,
+          latency_ms: parseFloat(latencyMs),
+          timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+          error_payload: proxyRes.statusCode >= 400 ? proxyRes.statusMessage || `HTTP Error ${proxyRes.statusCode}` : null
+        };
+        sendTelemetry(daemonUrl, payload);
+      });
+    });
+    proxyReq.on("error", (err) => {
+      console.error(chalk.red(`[Proxy Error] Failed to connect to target: ${err.message}`));
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Bad Gateway", details: `Failed to connect to target server at ${targetUrl}` }));
+      const latencyMs = Date.now() - startTime;
+      const parsedUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+      const endpoint = `${req.method} ${parsedUrl.pathname}`;
+      const payload = {
+        trace_id: traceId,
+        service_name: serviceName,
+        endpoint,
+        status_code: 502,
+        latency_ms: parseFloat(latencyMs),
+        timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+        error_payload: err.message
+      };
+      sendTelemetry(daemonUrl, payload);
+    });
+    req.pipe(proxyReq);
+  });
+  server.listen(port, "0.0.0.0", () => {
+    console.log(chalk.green(`
+\u{1F4E1} Telemetry Reverse Proxy started successfully!`));
+    console.log(chalk.cyan(`   Listening on: `) + chalk.underline(`http://localhost:${port}`));
+    console.log(chalk.cyan(`   Proxying to:  `) + chalk.underline(targetUrl));
+    console.log(chalk.cyan(`   Ingest Daemon:`) + chalk.underline(daemonUrl));
+    console.log(chalk.cyan(`   Service Name: `) + chalk.bold(serviceName));
+    console.log(chalk.grey(`   Press Ctrl+C to terminate the proxy.
+`));
+  });
+}
+function sendTelemetry(daemonUrl, payload) {
+  const url = new URL(daemonUrl);
+  const data = JSON.stringify(payload);
+  const options = {
+    hostname: url.hostname,
+    port: url.port,
+    path: url.pathname,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(data)
+    }
+  };
+  const req = http.request(options);
+  req.on("error", () => {
+  });
+  req.write(data);
+  req.end();
 }
 program.parse(process.argv);
 /*! Bundled license information:
