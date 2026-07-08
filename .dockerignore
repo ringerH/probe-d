@@ -1,0 +1,7 @@
+node_modules
+dist
+telemetry.db
+.git
+.gitignore
+README.md
+C:\Users\delah\.gemini\antigravity-ide\

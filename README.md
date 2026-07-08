@@ -82,32 +82,67 @@ All telemetry inputs are strictly validated against the following schema:
 
 ## Operating Instructions
 
-### Building the Standalone Binary
-To compile the combined receiver daemon and degradation CLI engine into a single executable binary, execute:
+You can run the telemetry daemon and CLI analyzer either as a **standalone native binary** or as a **Docker container** (ideal for containerized applications).
+
+---
+
+### Method A: Standalone Native Binary (.exe)
+
+#### 1. Building the Executable
+Compile the daemon and CLI into a single Windows executable:
 ```bash
 node build-binary.js
 ```
-This script bundles all source dependencies via `esbuild` and injects them into a copy of the Node.js runtime environment using the native Node Single Executable Application (SEA) compiler and the `postject` library. The output is generated at `./dist/telemetry-tool.exe`.
+The output is generated at `./dist/telemetry-tool.exe`.
 
-### Running the Receiver Daemon
-To start the receiver daemon on the default loopback port `9090`:
+#### 2. Running the Daemon
+Start the receiver daemon on loopback port 9090:
 ```bash
-./dist/telemetry-tool.exe start-daemon
+./dist/telemetry-tool.exe start-daemon -p 9090
 ```
-Options:
-* `-p, --port <port>`: Port to listen on (default: `9090`).
 
-### Running the Degradation Analyzer CLI
-To run latency and fragility reports against the telemetry database:
+#### 3. Auditing with the CLI
+Run performance regression analysis against the database:
 ```bash
-# Run both latency budget and fragility audits (defaults to 200ms threshold)
+# Run all audits (defaults to 200ms threshold)
 ./dist/telemetry-tool.exe analyze
 
-# Audit latency P95 and set a custom performance budget threshold (e.g. 150ms)
+# Run only P95 latency check with custom budget threshold
 ./dist/telemetry-tool.exe analyze --latency -t 150
 
-# Group and audit error distributions
+# Run error group audits
 ./dist/telemetry-tool.exe analyze --errors
+```
+
+---
+
+### Method B: Docker Container Environment
+
+#### 1. Building the Docker Image
+Build the container image using the included Dockerfile:
+```bash
+docker build -t telemetry-tool .
+```
+
+#### 2. Running the Daemon in Docker
+Start the receiver daemon container. You should **mount your database file as a volume** so the database is saved directly on your host machine:
+```bash
+# On Windows (PowerShell)
+docker run -d -p 9090:9090 -v ${PWD}/telemetry.db:/app/telemetry.db --name telemetry-daemon telemetry-tool start-daemon
+
+# On Linux/macOS
+docker run -d -p 9090:9090 -v $(pwd)/telemetry.db:/app/telemetry.db --name telemetry-daemon telemetry-tool start-daemon
+```
+
+#### 3. Auditing with the CLI in Docker
+Run performance regression analysis inside a temporary container using your mounted local database:
+```bash
+# On Windows (PowerShell)
+docker run --rm -v ${PWD}/telemetry.db:/app/telemetry.db telemetry-tool analyze
+
+# On Linux/macOS
+docker run --rm -v $(pwd)/telemetry.db:/app/telemetry.db telemetry-tool analyze --latency -t 150
+```
 ```
 
 ---
