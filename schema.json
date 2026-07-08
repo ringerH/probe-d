@@ -1,0 +1,9 @@
+{
+  "trace_id": "string (UUID to track a request across services)",
+  "service_name": "string (e.g., 'auth-service', 'user-api')",
+  "endpoint": "string (e.g., 'POST /login')",
+  "status_code": "integer",
+  "latency_ms": "float",
+  "timestamp": "ISO8601 string",
+  "error_payload": "string | null"
+}

@@ -1,0 +1,22 @@
+{
+  "name": "telemetry-tool",
+  "version": "1.0.0",
+  "description": "Telemetry receiver daemon and degradation analysis CLI tool",
+  "main": "cli.js",
+  "bin": {
+    "telemetry-tool": "./cli.js"
+  },
+  "scripts": {
+    "start": "node cli.js start-daemon",
+    "analyze": "node cli.js analyze"
+  },
+  "dependencies": {
+    "chalk": "^4.1.2",
+    "cli-table3": "^0.6.5",
+    "commander": "^12.1.0",
+    "express": "^4.19.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1"
+  }
+}

@@ -1,0 +1,16 @@
+# Node dependencies
+node_modules/
+dist/sea-prep.blob
+dist/sea-config.json
+
+# SQLite database
+telemetry.db
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+env/
+venv/
